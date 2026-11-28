@@ -3,5 +3,15 @@
     "api/**/*.js": {
       "maxDuration": 15
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/api/warranty/admin/orders/sync",
+      "destination": "/api/warranty/admin/list?ordersAction=sync"
+    },
+    {
+      "source": "/api/warranty/admin/orders/activate",
+      "destination": "/api/warranty/admin/list?ordersAction=activate"
+    }
+  ]
 }
