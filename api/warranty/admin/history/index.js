@@ -1,5 +1,5 @@
 import { applyCors } from "../../../../lib/cors.js";
-import { requireWarrantyAdmin } from "../../../../lib/auth.js";
+import { requireActiveWarrantyAdmin } from "../../../../lib/auth.js";
 import { errorResponse, json, methodNotAllowed } from "../../../../lib/http.js";
 import { listWarrantyHistory } from "../../../../lib/warranty-service.js";
 
@@ -8,7 +8,7 @@ export default async function handler(req, res) {
     if (applyCors(req, res)) return;
     if (req.method !== "GET") return methodNotAllowed(res, ["GET"]);
 
-    requireWarrantyAdmin(req);
+    await requireActiveWarrantyAdmin(req);
     const result = await listWarrantyHistory(req.query?.code);
 
     return json(res, 200, result);
