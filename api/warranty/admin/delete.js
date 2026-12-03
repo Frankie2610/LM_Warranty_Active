@@ -8,7 +8,7 @@ export default async function handler(req, res) {
     if (applyCors(req, res)) return;
     if (req.method !== "POST") return methodNotAllowed(res, ["POST"]);
 
-    await requireActiveWarrantyAdmin(req);
+    await requireActiveWarrantyAdmin(req, "delete");
     const result = await deleteWarranty(req.body || {});
 
     return json(res, 200, result);
