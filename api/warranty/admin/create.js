@@ -8,7 +8,7 @@ export default async function handler(req, res) {
     if (applyCors(req, res)) return;
     if (req.method !== "POST") return methodNotAllowed(res, ["POST"]);
 
-    const user = await requireActiveWarrantyAdmin(req);
+    const user = await requireActiveWarrantyAdmin(req, "create");
     const warranty = await createWarranty(req.body || {}, user.email);
 
     return json(res, 201, { success: true, warranty });
