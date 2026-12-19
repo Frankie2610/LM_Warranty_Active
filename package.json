@@ -7,7 +7,9 @@
     "node": "24.x"
   },
   "dependencies": {
-    "firebase-admin": "14.2.0",
-    "@vercel/blob": "2.9.0"
+    "@napi-rs/canvas": "1.2.1",
+    "@vercel/blob": "2.9.0",
+    "@vercel/functions": "4.0.5",
+    "firebase-admin": "14.2.0"
   }
 }

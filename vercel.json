@@ -1,5 +1,17 @@
 {
   "functions": {
+    "api/warranty/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "assets/**"
+    },
+    "api/warranty/admin/list.js": {
+      "maxDuration": 60,
+      "includeFiles": "assets/**"
+    },
+    "api/warranty/customer/activate.js": {
+      "maxDuration": 60,
+      "includeFiles": "assets/**"
+    },
     "api/**/*.js": {
       "maxDuration": 15
     }

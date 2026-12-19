@@ -5,6 +5,11 @@ import {publicLookup} from "../../lib/warranty-service.js";
 export default async function handler(req,res){
  try{
   if(applyCors(req,res))return;
+  if(req.method==="GET"&&process.env.VERCEL_ENV==="preview"&&new URL(req.url||'/', 'https://warranty.invalid').searchParams.get('mailPreviewCheck')==='1'){
+   softRateLimit(req,{key:'mail-preview-check',max:3,windowMs:60000});
+   const {previewCheck}=await import('../../lib/warranty-email-preview.mjs');
+   return json(res,200,await previewCheck());
+  }
   if(req.method==="GET")return json(res,200,{ok:true,service:"lm-warranty-vercel",version:"9.9.9",auth:"shopify-customer-account",appProxy:false});
   if(req.method!=="POST"){res.setHeader("Allow","GET, POST, OPTIONS");return json(res,405,{error:"Phương thức không hỗ trợ."});}
   softRateLimit(req,{key:"public-warranty-lookup",max:10,windowMs:60000});
