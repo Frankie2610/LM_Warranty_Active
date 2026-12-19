@@ -100,7 +100,7 @@ test('Orders: while Owner is off no pending marker; re-enable does not enqueue p
  let root={_warranty_admin_control:{automatic_email:{enabled:false,revision}}},newJobs=[];
  const prod={...env,VERCEL_ENV:'production',WARRANTY_EMAIL_ENABLED:'true'};
  const r={sourceId:'c'.repeat(64),financialStatus:'paid',orderFulfillmentStatus:'fulfilled',sku:'VE5R00226',brand:'VERSACE',purchaseDate:'2026-12-19',unit:1,quantity:1,orderId:'O3',orderNumber:'#LMTEST3',customerName:'Test',email:'test@example.invalid',phone:'0912345678',productName:'Watch',purchaseLocation:'Showroom',missingFields:[],proposedWarrantyNumber:'LMTEST003'};
- const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{const next=fn(structuredClone(root));if(next!==undefined){root=next;return {committed:true};}return {committed:false};},emailPolicy:root=>automaticEmailPolicy(root._warranty_admin_control.automatic_email,prod),onActivated:async ms=>newJobs.push(...ms),now:()=>t.toISOString()});
+ const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{const next=fn(structuredClone(root));if(next!==undefined){root=next;return {committed:true};}return {committed:false};},emailPolicy:root=>automaticEmailPolicy(root._warranty_admin_control.automatic_email,prod).channels.auto_admin,onActivated:async ms=>newJobs.push(...ms),now:()=>t.toISOString()});
  await exec({action:'activate',ids:[r.sourceId]},'admin');
  assert.equal(root.warranties[r.proposedWarrantyNumber].status,'activated');assert.equal(root[PENDING_PATH],undefined);assert.equal(newJobs.length,0);
  root._warranty_admin_control.automatic_email={enabled:true,revision:revision2};
@@ -152,4 +152,54 @@ test('Firebase value listener detaches if initial read or claim fails',async()=>
  await assert.rejects(transactionWithLoadedValue(ref,()=>({})));assert.equal(detached,1);
  const other={...ref,once:async()=>{},transaction:async()=>{throw Error('claim failed');}};
  await assert.rejects(transactionWithLoadedValue(other,()=>({})));assert.equal(detached,2);
+});
+test('granular Owner permissions preserve legacy automatic settings and default manual sends to off',async()=>{
+ const {changeEmailPolicy,EMAIL_CHANNELS}=await import('../lib/warranty-email-core.mjs');
+ const prod={...env,VERCEL_ENV:'production',WARRANTY_EMAIL_ENABLED:'true'};
+ let raw={enabled:true,revision};
+ let policy=automaticEmailPolicy(raw,prod);
+ assert.deepEqual(EMAIL_CHANNELS.map(k=>policy.channels[k].enabled),[true,true,false,false]);
+ raw=changeEmailPolicy(raw,'manual_activation',true,revision2,t.toISOString(),'owner');
+ policy=automaticEmailPolicy(raw,prod);
+ assert.deepEqual(EMAIL_CHANNELS.map(k=>policy.channels[k].enabled),[true,true,true,false]);
+ assert.equal(policy.legacy,false);
+ assert.equal(automaticEmailPolicy(raw,{...prod,VERCEL_ENV:'preview'}).channels.manual_activation.enabled,false);
+});
+test('each of the four Owner gates and the master gate independently control sending, including direct retries',async()=>{
+ const {changeEmailPolicy,markerAllowed,manualMarker,EMAIL_CHANNELS}=await import('../lib/warranty-email-core.mjs');
+ const prod={...env,VERCEL_ENV:'production',WARRANTY_EMAIL_ENABLED:'true'};
+ let raw={enabled:true,revision};
+ let n=10;
+ const change=(channel,enabled)=>{raw=changeEmailPolicy(raw,channel,enabled,'00000000-0000-4000-8000-'+String(n++).padStart(12,'0'),t.toISOString(),'owner');};
+ const current=()=>automaticEmailPolicy(raw,prod);
+ change('manual_activation',true);change('manual_resend',true);
+ const markerFor=key=>key.startsWith('auto_')?activationMarker(w,{sendChannel:key,policyRevision:current().channels[key].revision}):manualMarker(w,w.customer_email,'1234567890abcdef','admin',key==='manual_activation'?'activation':'resend',current().channels[key].revision);
+ const markers=Object.fromEntries(EMAIL_CHANNELS.map(k=>[k,markerFor(k)]));
+ for(const key of EMAIL_CHANNELS)assert.ok(markerAllowed(markers[key],current()));
+ for(const key of EMAIL_CHANNELS){
+   change(key,false);
+   assert.equal(markerAllowed(markers[key],current()),false);
+   for(const other of EMAIL_CHANNELS.filter(k=>k!==key))assert.ok(markerAllowed(markerFor(other),current()));
+   change(key,true);
+   assert.equal(markerAllowed(markers[key],current()),false);
+   assert.ok(markerAllowed(markerFor(key),current()));
+ }
+ const snapshot=current();
+ const activationOverride={channel:'manual_activation',revision:snapshot.channels.manual_activation.revision};
+ const resendOverride={channel:'manual_resend',revision:snapshot.channels.manual_resend.revision};
+ assert.ok(markerAllowed(markers.auto_admin,snapshot,activationOverride));
+ assert.equal(markerAllowed(markers.auto_admin,snapshot,resendOverride),false);
+ assert.equal(markerAllowed(markers.manual_resend,snapshot,activationOverride),false);
+ change('manual_activation',false);assert.equal(markerAllowed(markers.auto_admin,current(),activationOverride),false);
+ change('manual_activation',true);
+ const newMarkers=EMAIL_CHANNELS.map(markerFor);
+ change('master',false);
+ for(const marker of newMarkers)assert.equal(markerAllowed(marker,current()),false);
+ assert.equal(markerAllowed(markers.manual_resend,current(),resendOverride),false);
+ assert.deepEqual(EMAIL_CHANNELS.map(k=>current().channels[k].configured),[true,true,true,true]);
+ change('master',true);
+ for(const marker of newMarkers)assert.equal(markerAllowed(marker,current()),false);
+ for(const key of EMAIL_CHANNELS)assert.ok(markerAllowed(markerFor(key),current()));
+ const a=markerFor('manual_activation'),r=markerFor('manual_resend');
+ assert.equal(a.mode,'activation');assert.equal(r.mode,'resend');assert.notEqual(a.id,r.id);assert.equal(a.id,markerFor('manual_activation').id);
 });

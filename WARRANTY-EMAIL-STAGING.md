@@ -52,3 +52,21 @@ Read-only diagnostics reproduced the cold-cache behavior and verified that
 warming the listener sees the existing queued record. No customer email was
 sent by the diagnostics. Existing queued jobs can be retried deliberately from
 Admin; no historical bulk retry or background sweep is introduced.
+
+## Owner email permissions (Admin V9.9.37)
+
+`_warranty_admin_control/automatic_email` is the single server-side policy. The
+existing `enabled` flag is the master switch; `channels` contains
+`auto_admin`, `auto_customer`, `manual_activation`, and `manual_resend`.
+Only a signed, authenticated Owner can change these flags in Production.
+The prior automatic setting is preserved for both automatic channels; the
+two new manual channels default OFF. All sends must satisfy the master switch,
+the relevant channel, the Production transport flag and valid contact data.
+Disabling a switch does not revoke already-dispatched mail. Re-enabling
+automatic permissions does not create jobs for old activations. Explicit
+manual retries require the matching manual permission; they retain the
+original event ID and never bypass the master switch. Manual requests are
+`send_confirmation` (activation content) and `resend` (customer-request
+resend content). Both include the PNG attachment. No Apps Script or
+customer-page changes are required. A sent status reflects Google's
+submission acknowledgement, not proof of mailbox delivery.
