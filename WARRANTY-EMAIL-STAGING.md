@@ -70,3 +70,35 @@ original event ID and never bypass the master switch. Manual requests are
 resend content). Both include the PNG attachment. No Apps Script or
 customer-page changes are required. A sent status reflects Google's
 submission acknowledgement, not proof of mailbox delivery.
+
+## V9.9.38 — Delivery status, read-only DSN checks
+
+The sender's submission acknowledgement remains `status: sent`; it is not
+proof of inbox delivery. The updated Apps Script in
+`scripts/warranty-email-appscript.gs` appends a compact non-personal per-event
+reference to the subject and footer, and returns `trackingVersion: 1` after
+successful submission. Existing responses without that field remain compatible
+and show an unconfirmed delivery state (no guessing for historical messages).
+The header logo width/height is reduced from 144px to 108px and vertical padding
+is reduced proportionally. Sending deduplicates with the existing event property
+key.
+
+The authenticated `delivery_status` action reads only targeted delivery-status
+notifications in the sending Gmail account. It does not send mail, modify mail,
+or return email contents. It requires the script owner to run
+`authorizeDeliveryMonitor` and authorize Gmail access before updating the
+existing web-app deployment. The backend checks traceable submissions on
+opening/refreshing email status (with a two-minute interval and a 30-day lookback,
+up to eight events per request), even while the send master switch is off. No
+inbox delivery or open receipt is asserted. Exact trace reference plus matching
+recipient and structured DSN Action: failed are required. 5.1.1 is categorized
+as address not found; other permanent/terminal failures are categorized as
+delivery failed. Temporary delayed DSNs, unmatched reports, unavailable/bounded
+searches and no discovered report remain unconfirmed. Confirmed bounce results
+are persisted in the original Firebase job and never automatically re-send.
+If an exact match is absent, no claim of successful receipt is made.
+
+Admin V9.9.38 keeps all three administrative configuration panels exclusively
+rendered for the signed Owner session, with neutral Vietnamese UI labels;
+server authorization and master+channel gating are unchanged. Transport and
+delivery have distinct chips in the modal and history. No customer page changes.
