@@ -24,7 +24,7 @@ export default async function handler(req,res){
     const requireSigned=process.env.WARRANTY_CUSTOMER_REQUIRE_SIGNED_ACTIVATION==='true';
     const identity=requireSigned||body.action==='activate'||body.proof?verifyIdentity(body,key):null;
     const payload=identity?{...body,shopifyEmail:identity.email}:body;
-    const result=await activateWarrantyByPurchaseMatch(payload);
+    const result=await activateWarrantyByPurchaseMatch(payload,{verifiedIdentity:!!identity});
     return json(res,200,identity&&result?.warrantyNumber?{...result,recordId:recordId(key,identity.email,result.warrantyNumber)}:result);
   }catch(error){
     return errorResponse(res,error,'Không thể xử lý yêu cầu bảo hành.');

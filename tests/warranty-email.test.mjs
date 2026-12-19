@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createCanvas} from '@napi-rs/canvas';
 import {renderCard,renderStoredCard} from '../lib/warranty-card.mjs';
-import {activationMarker,resendMarker,validateRecipient,groupMarkers,reserveGroup,postMail,classifyResponse,liveEmailEnabled,PENDING_PATH} from '../lib/warranty-email-core.mjs';
+import {activationMarker,resendMarker,validateRecipient,groupMarkers,reserveGroup,postMail,classifyResponse,liveEmailEnabled,mailReady,automaticEmailPolicy,automaticMarkerAllowed,PENDING_PATH} from '../lib/warranty-email-core.mjs';
 import {makeOrdersSync} from '../lib/order-sync.mjs';
 const w={warranty_number:'LM-TEST-001',customer_id:'c1',purchase_id:'p1',customer_email:'test@example.invalid',customer_name:'Nguyễn Văn An',customer_phone:'0900001234',sku:'VE5R00226',brand:'VERSACE',product_name:'Đồng hồ thử nghiệm',purchase_date:'2024-02-29',warranty_period:48,status:'activated',activated_at:'2024-03-01T01:00:00.000Z'};
 const c={email:w.customer_email,phone:w.customer_phone};
 const p={...w,warranty_status:'activated'};
 const t=new Date('2026-12-19T00:00:00Z');
 const m=activationMarker(w,{actor:'admin@example.invalid'}),validated=validateRecipient(m,w,c,p,'c1','c1',t);
+const revision='00000000-0000-4000-8000-000000000001',revision2='00000000-0000-4000-8000-000000000002';
 const env={WARRANTY_EMAIL_URL:'https://script.google.com/macros/s/TEST_ONLY/exec',WARRANTY_EMAIL_TOKEN:'fake-secret'};
 test('preview never enables live sends, production requires explicit flag',()=>{
  assert.equal(liveEmailEnabled({VERCEL_ENV:'preview',WARRANTY_EMAIL_ENABLED:'true'}),false);
@@ -62,7 +63,7 @@ test('Apps Script POST uses same id, PNG and no public secret, handles all known
 test('orders: preview/create do not enqueue; activate new record enqueues once; repeat does not send',async()=>{
  let root={},newJobs=[];
  const r={sourceId:'a'.repeat(64),financialStatus:'paid',orderFulfillmentStatus:'fulfilled',sku:'VE5R00226',brand:'VERSACE',purchaseDate:'2026-12-19',unit:1,quantity:1,orderId:'O1',orderNumber:'#LMTEST',customerName:'Test',email:'test@example.invalid',phone:'0912345678',productName:'Watch',purchaseLocation:'Showroom',missingFields:[],proposedWarrantyNumber:'LMTEST001'};
- const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{const out=fn(structuredClone(root));if(out!==undefined){root=out;return {committed:true};}return {committed:false};},emailEnabled:true,onActivated:async ms=>{newJobs.push(...ms);},now:()=>t.toISOString()});
+ const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{const out=fn(structuredClone(root));if(out!==undefined){root=out;return {committed:true};}return {committed:false};},emailPolicy:()=>({enabled:true,revision}),onActivated:async ms=>{newJobs.push(...ms);},now:()=>t.toISOString()});
  await exec({action:'preview'},'admin');assert.equal(newJobs.length,0);
  await exec({action:'create',ids:[r.sourceId]},'admin');assert.equal(newJobs.length,0);assert.equal(root[PENDING_PATH],undefined);
  await exec({action:'activate',ids:[r.sourceId]},'admin');assert.equal(newJobs.length,1);assert.equal(Object.keys(root[PENDING_PATH]).length,1);
@@ -71,6 +72,57 @@ test('orders: preview/create do not enqueue; activate new record enqueues once; 
 });
 test('orders: mocked email scheduler error never rolls back activation',async()=>{
  let root={};const r={sourceId:'b'.repeat(64),financialStatus:'paid',orderFulfillmentStatus:'fulfilled',sku:'VE5R00226',brand:'VERSACE',purchaseDate:'2026-12-19',unit:1,quantity:1,orderId:'O2',orderNumber:'#LMTEST2',customerName:'Test',email:'test@example.invalid',phone:'0912345678',productName:'Watch',purchaseLocation:'Showroom',missingFields:[],proposedWarrantyNumber:'LMTEST002'};
- const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{root=fn(structuredClone(root));return {committed:true};},emailEnabled:true,onActivated:async()=>{throw Error('mail outage');},now:()=>t.toISOString()});
+ const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{root=fn(structuredClone(root));return {committed:true};},emailPolicy:()=>({enabled:true,revision}),onActivated:async()=>{throw Error('mail outage');},now:()=>t.toISOString()});
  const result=await exec({action:'activate',ids:[r.sourceId]},'admin');assert.equal(result.results[0].state,'activated');assert.equal(root.warranties[r.proposedWarrantyNumber].status,'activated');assert.equal(Object.keys(root[PENDING_PATH]).length,1);
+});
+
+test('Owner policy is default off; production mail ready + explicit valid revision are required',()=>{
+ const prod={...env,VERCEL_ENV:'production',WARRANTY_EMAIL_ENABLED:'true'};
+ assert.equal(mailReady(prod),true);
+ assert.equal(mailReady({...prod,WARRANTY_EMAIL_TOKEN:''}),false);
+ assert.equal(automaticEmailPolicy(null,prod).enabled,false);
+ assert.equal(automaticEmailPolicy({enabled:true},prod).enabled,false);
+ const policy=automaticEmailPolicy({enabled:true,revision},prod);
+ assert.equal(policy.enabled,true);
+ assert.equal(automaticEmailPolicy({enabled:true,revision},{...prod,VERCEL_ENV:'preview'}).enabled,false);
+ const marker=activationMarker(w,{autoRevision:revision});
+ assert.equal(automaticMarkerAllowed(marker,policy),true);
+ assert.equal(automaticMarkerAllowed(marker,automaticEmailPolicy({enabled:false,revision:revision2},prod)),false);
+ assert.equal(automaticMarkerAllowed(marker,automaticEmailPolicy({enabled:true,revision:revision2},prod)),false);
+ assert.equal(automaticMarkerAllowed(activationMarker(w),policy),false);
+});
+test('Toggling off before POST safely pauses automatic send after card render',async()=>{
+ let renders=0;
+ const out=await postMail({job:{id:'auto1',mode:'activation'},entries:[validated],render:async()=>{renders++;return Buffer.from('png');},env,beforeSend:async()=>false,fetcher:async()=>assert.fail('must not contact mailer')});
+ assert.equal(renders,1);assert.equal(out.status,'retryable');assert.equal(out.reason,'automatic_paused');
+});
+test('Orders: while Owner is off no pending marker; re-enable does not enqueue prior activations',async()=>{
+ let root={_warranty_admin_control:{automatic_email:{enabled:false,revision}}},newJobs=[];
+ const prod={...env,VERCEL_ENV:'production',WARRANTY_EMAIL_ENABLED:'true'};
+ const r={sourceId:'c'.repeat(64),financialStatus:'paid',orderFulfillmentStatus:'fulfilled',sku:'VE5R00226',brand:'VERSACE',purchaseDate:'2026-12-19',unit:1,quantity:1,orderId:'O3',orderNumber:'#LMTEST3',customerName:'Test',email:'test@example.invalid',phone:'0912345678',productName:'Watch',purchaseLocation:'Showroom',missingFields:[],proposedWarrantyNumber:'LMTEST003'};
+ const exec=makeOrdersSync({readSource:async()=>({items:[r]}),getRoot:async()=>root,allocate:()=>({code:r.proposedWarrantyNumber,newCustomerId:'c',purchaseId:'p'}),transact:async fn=>{const next=fn(structuredClone(root));if(next!==undefined){root=next;return {committed:true};}return {committed:false};},emailPolicy:root=>automaticEmailPolicy(root._warranty_admin_control.automatic_email,prod),onActivated:async ms=>newJobs.push(...ms),now:()=>t.toISOString()});
+ await exec({action:'activate',ids:[r.sourceId]},'admin');
+ assert.equal(root.warranties[r.proposedWarrantyNumber].status,'activated');assert.equal(root[PENDING_PATH],undefined);assert.equal(newJobs.length,0);
+ root._warranty_admin_control.automatic_email={enabled:true,revision:revision2};
+ await exec({action:'activate',ids:[r.sourceId]},'admin');
+ assert.equal(root[PENDING_PATH],undefined);assert.equal(newJobs.length,0);
+});
+test('Owner-only change rejects Admin and rejects even signed Owner on Preview',async()=>{
+ const {setAdminConnection,ownerProofValid}=await import('../lib/auth.js');
+ const {createHmac}=await import('node:crypto');
+ const keys=['WARRANTY_ADMIN_ACCESS_KEY','WARRANTY_OWNER_TAG_SIGNING_KEY','VERCEL_ENV'];
+ const prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ try{
+   process.env.WARRANTY_ADMIN_ACCESS_KEY='x'.repeat(40);
+   process.env.WARRANTY_OWNER_TAG_SIGNING_KEY='y'.repeat(40);
+   process.env.VERCEL_ENV='preview';
+   const actor={email:'owner@example.invalid'};
+   const req={headers:{'x-warranty-admin-key':process.env.WARRANTY_ADMIN_ACCESS_KEY,'x-shopify-customer-email':actor.email}};
+   const body={action:'automatic_email',enabled:true,ownerId:'123',ownerIssuedAt:String(Math.floor(Date.now()/1000))};
+   await assert.rejects(setAdminConnection(req,body),e=>e.status===403);
+   body.ownerProof=createHmac('sha256',process.env.WARRANTY_OWNER_TAG_SIGNING_KEY).update(['warranty-owner-v1',body.ownerId,actor.email,body.ownerIssuedAt].join('|')).digest('hex');
+   assert.equal(ownerProofValid(actor,body),true);
+   assert.equal(ownerProofValid({email:'staff@example.invalid'},body),false);
+   await assert.rejects(setAdminConnection(req,body),e=>e.status===409);
+ }finally{for(const k of keys){if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];}}
 });

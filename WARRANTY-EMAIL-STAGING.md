@@ -34,3 +34,11 @@ exercise write endpoints in this preview using live records.
 - Admin manual resend accepts only the current stored address and re-validates
   it. Access uses the existing active Admin authorization for activation and
   the existing rate limit. Audit actor is as established by current Admin auth.
+
+## Owner automatic-email switch (V9.9.35)
+- Release gate remains production-only; configured URL/token and WARRANTY_EMAIL_ENABLED=true permit manual delivery. Owner's Firebase automatic_email setting defaults off.
+- Owner's server-verified signed session is required to change automatic_email, even if staff can activate warranties. Preview cannot change this setting.
+- Both newly activated orders and newly self-activated warranties observe the same setting. Customer automatic delivery requires a verified signed account identity and validated stored contact; existing legacy activation remains available, but ambiguous deliveries need review.
+- Fresh activation events created while off are not backfilled. Changing the setting replaces its revision; pending automatic jobs from an earlier revision are not automatically sent. Existing manual send/retry remains available. In-flight calls already transmitted to the Apps Script cannot be cancelled.
+- User-supplied Shopify customer Liquid already sends the signed account proof when configured, so no template changes are required for this integration. Confirm valid signed activation before enabling.
+- Deploy backend first with Owner switch off, then install the new Admin Liquid, verify both logged-in roles, run controlled tests, and enable from Owner when ready. Preview shares potentially live data, therefore never exercise live writes there.
