@@ -42,3 +42,13 @@ exercise write endpoints in this preview using live records.
 - Fresh activation events created while off are not backfilled. Changing the setting replaces its revision; pending automatic jobs from an earlier revision are not automatically sent. Existing manual send/retry remains available. In-flight calls already transmitted to the Apps Script cannot be cancelled.
 - User-supplied Shopify customer Liquid already sends the signed account proof when configured, so no template changes are required for this integration. Confirm valid signed activation before enabling.
 - Deploy backend first with Owner switch off, then install the new Admin Liquid, verify both logged-in roles, run controlled tests, and enable from Owner when ready. Preview shares potentially live data, therefore never exercise live writes there.
+
+## V9.9.36 queue recovery fix
+Firebase RTDB can return an existing record from get() but first invoke a
+transaction callback with null while the local cache is cold. A conditional job
+claim then aborts with status queued and attempts 0. Keep an active value
+listener until the claim completes; apply the same fix to large-job splitting.
+Read-only diagnostics reproduced the cold-cache behavior and verified that
+warming the listener sees the existing queued record. No customer email was
+sent by the diagnostics. Existing queued jobs can be retried deliberately from
+Admin; no historical bulk retry or background sweep is introduced.

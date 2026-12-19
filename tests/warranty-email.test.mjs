@@ -126,3 +126,30 @@ test('Owner-only change rejects Admin and rejects even signed Owner on Preview',
    await assert.rejects(setAdminConnection(req,body),e=>e.status===409);
  }finally{for(const k of keys){if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];}}
 });
+
+test('Firebase job claim keeps value listener active, avoiding cold-cache null abort',async()=>{
+ const {transactionWithLoadedValue,claimQueuedJob}=await import('../lib/warranty-email-core.mjs');
+ let dbJob={id:'job',status:'queued',attempts:0};
+ let listeners=new Set(),loaded=false,detached=false;
+ const ref={on:(event,handler)=>{assert.equal(event,'value');listeners.add(handler);},
+    once:async(event)=>{assert.equal(event,'value');assert.equal(listeners.size,1);loaded=true;return {val:()=>dbJob};},
+    off:(event,handler)=>{listeners.delete(handler);detached=true;},
+    transaction:async(transition,_completion,applyLocally)=>{assert.equal(applyLocally,false);
+       const result=transition(loaded&&listeners.size?structuredClone(dbJob):null);
+       if(result===undefined)return {committed:false};dbJob=result;return {committed:true,snapshot:{val:()=>dbJob}};
+    }};
+ const tx=await transactionWithLoadedValue(ref,j=>claimQueuedJob(j,'2026-12-19T00:00:00Z'));
+ assert.equal(tx.committed,true);assert.equal(dbJob.status,'processing');assert.equal(dbJob.attempts,1);assert.equal(detached,true);assert.equal(listeners.size,0);
+ const second=await transactionWithLoadedValue(ref,j=>claimQueuedJob(j,'2026-12-19T00:00:01Z'));
+ assert.equal(second.committed,false);assert.equal(dbJob.attempts,1);
+ assert.equal(claimQueuedJob(null,'x'),undefined);assert.equal(claimQueuedJob({status:'sent'},'x'),undefined);
+ assert.equal(claimQueuedJob({status:'retryable',attempts:2,reason:'busy'},'x').attempts,3);
+});
+test('Firebase value listener detaches if initial read or claim fails',async()=>{
+ const {transactionWithLoadedValue}=await import('../lib/warranty-email-core.mjs');
+ let detached=0;
+ const ref={on:()=>{},once:async()=>{throw Error('read failed');},off:()=>detached++,transaction:()=>assert.fail('do not transact before read')};
+ await assert.rejects(transactionWithLoadedValue(ref,()=>({})));assert.equal(detached,1);
+ const other={...ref,once:async()=>{},transaction:async()=>{throw Error('claim failed');}};
+ await assert.rejects(transactionWithLoadedValue(other,()=>({})));assert.equal(detached,2);
+});
